@@ -1,7 +1,9 @@
+import {adminOverview} from "./admin-overview.js";
 // Section module: modules/overview/overview
 // Shared application context preserves the existing workflow.
 export default function register(ctx) {
   ctx.viewOverview = async function viewOverview(analytics=false){
+      if(!analytics&&ctx.isAdmin())return adminOverview(ctx);
       if(analytics&&!ctx.isAdmin())return ctx.viewScan();
       ctx.$app.innerHTML=`<section class="pc-hero"><div class="pc-kicker">PRODUCTION WORKSPACE</div><h1>${analytics?'Analytics':'My overview'}</h1><p>${analytics?'Order-level stage and employee reporting':'Your scans, remaining work and handover queue'}</p></section><section class="card pc-controls"><label>Batch date (IST)<input type="date" id="ovDate"></label><label>Batch<select id="ovBatch"></select></label>${analytics?'<label>Stage<select id="ovStage"></select></label><label>Employee<select id="ovPerson"></select></label>':''}<label>Status<select id="ovStatus"><option value="ready">Ready to scan</option><option value="done">Done</option><option value="pending">All pending</option><option value="waiting">Not received</option><option value="held">Awaiting next stage</option><option value="all">All orders</option></select></label><label>Search<input id="ovSearch" placeholder="Order ID or employee"></label><button id="ovRefresh">Refresh</button></section><p id="ovLive" class="muted" role="status"></p><div id="ovSummary"></div><section class="card"><h2 id="ovTitle">Orders</h2><div id="ovRows"></div></section>`;
       const el=id=>document.getElementById(id),root=el('ovRows'); let batches=[],data=[],busy=false,queue=false,selected='',stage='',person='';
