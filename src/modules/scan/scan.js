@@ -30,13 +30,14 @@ export default function register(ctx) {
           </div>
         </div>
         ${u.stage_id ? "" : `<div class="alert amber">No stage assigned. Scanning is unavailable. ${u.role === "admin" ? "Assign your stage in Admin > Users." : "Contact your administrator."}</div>`}
-        <a class="pc-work-link" href="#chain">My batch work · Received / Done / Pending / Not received</a><div class="seg" style="margin-top:14px">
+        <div class="seg" style="margin-top:14px">
           <button id="m1" class="${ctx.mode === "single" ? "on" : ""}">Single order</button>
           <button id="m2" ${u.role === "admin" ? "" : "hidden"} class="${ctx.mode === "batch" ? "on" : ""}">Create batch</button>
         </div>
         <p class="muted" style="margin:8px 2px">${ctx.mode === "single"
           ? (ctx.batchSession ? "Batch " + ctx.esc(ctx.batchSession) + " is open. Scan orders in this batch." : "Scan an order barcode or batch slip.")
           : "Scan the tray orders, create the batch and print its slip."}</p>
+        ${ctx.mode === "single" ? `<div id="batchBox"></div>` : ""}
         <div id="reader"><div class="cam-off"><button class="primary" id="camBtn">Start camera</button></div></div>
         <form id="mf" class="row" style="margin-top:10px">
           <label for="mcode" style="position:absolute;left:-9999px">Order ID or AWB</label>
@@ -45,7 +46,7 @@ export default function register(ctx) {
         </form>
         <div id="prio"></div>
         <div id="res"></div>
-        <div id="batchBox"></div><div id="myBatches"></div>
+        ${ctx.mode === "batch" ? `<div id="batchBox"></div>` : ""}<div id="myBatches"></div>
         <div id="sum"></div>`;
       document.getElementById("logout").onclick = () => ctx.doLogout();
       document.getElementById("m1").onclick = () => { ctx.mode = "single"; ctx.viewScan(); };
@@ -60,7 +61,7 @@ export default function register(ctx) {
       if (ctx.store.get("camOn")) ctx.startCam();
       ctx.renderLastResult(); ctx.renderBatchBox(); ctx.loadSummary(); ctx.loadBatchPicker();
       if (ctx.mode === "single" && ctx.batchSession) ctx.refreshBatch();
-      clearInterval(ctx.refreshTimer); ctx.refreshTimer=setInterval(()=>{if(!document.hidden && ctx.$modal.hidden && document.getElementById("sum")){ctx.loadSummary();ctx.loadBatchPicker();}},15000);
+      clearInterval(ctx.refreshTimer); ctx.refreshTimer=setInterval(()=>{if(!document.hidden && ctx.$modal.hidden && document.getElementById("sum")){ctx.loadSummary();ctx.loadBatchPicker();if(ctx.batchSession && !document.activeElement?.closest?.("#batchBox"))ctx.refreshBatch();}},15000);
     };
 
   ctx.startCam = async function startCam() {
@@ -106,7 +107,7 @@ export default function register(ctx) {
       if (ctx.mode === "batch") {
         if (code.startsWith("B-")) {
           // Batch slip scan hui: receive mode me chale jao
-          ctx.mode = "single"; ctx.batchSession = code; ctx.store.set("batchSession", code); ctx.batchData = null;
+          ctx.mode = "single"; ctx.batchSession = code; ctx.store.set("batchSession", code); ctx.batchData = null; ctx.scanProgress = null;
           ctx.lastResult = null; ctx.beep("ok"); ctx.viewScan(); return;
         }
         if (ctx.batchList.includes(code)) { ctx.beep("err"); ctx.toast(code + " is already in the list"); return; }
@@ -127,8 +128,8 @@ export default function register(ctx) {
           // Batch slip: batch open, orders apne aap aage nahi jaate
           const r = await ctx.rpc("scan", { p_token: ctx.T(), p_code: code });
           ctx.batchSession = r.code; ctx.store.set("batchSession", ctx.batchSession);
-          ctx.batchData = r; ctx.lastResult = null; ctx.beep("ok");
-          ctx.renderLastResult(); ctx.renderBatchSession(); ctx.setHint();
+          ctx.batchData = r; ctx.scanProgress = null; ctx.lastResult = null; ctx.beep("ok");
+          ctx.renderLastResult(); ctx.renderBatchSession(); ctx.setHint(); ctx.refreshBatch();
           return;
         }
         const r = ctx.batchSession
