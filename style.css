@@ -11,3 +11,5 @@
 @import url('./src/styles/modern.css');
 
 @import url('./src/styles/flow.css');
+
+@import url("./src/styles/admin-overview.css");
