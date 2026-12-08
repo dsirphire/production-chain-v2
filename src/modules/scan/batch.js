@@ -1,21 +1,43 @@
+// Counts derive from existing read-only RPCs; no database changes.
+export function scanCounts(d, progress, user) {
+  const pending = (d.pending || []).length;
+  const done = (d.received || []).length + Number(d.ahead || 0);
+  const behindN = (d.behind || []).reduce((sum,x)=>sum+Number(x.n || 0),0);
+  const total = Number(d.total || 0);
+  const personal = Array.isArray(progress?.orders) && String(progress.code) === String(d.code) && user?.id != null && user?.stage_id != null
+    ? progress.orders.filter(o => (o.history || []).some(e => String(e.stage_id) === String(user.stage_id) && String(e.user_id) === String(user.id) && !e.undone && !e.override) && Number((progress.stages || []).find(s=>String(s.id)===String(user.stage_id))?.position)>1).length : null;
+  return {total,done,available:done+pending,personal,behindN};
+}
 // Section module: modules/scan/batch
 // Shared application context preserves the existing workflow.
 export default function register(ctx) {
   ctx.refreshBatch = async function refreshBatch() {
-      if (!ctx.batchSession) return;
-      try { ctx.batchData = await ctx.rpc("batch_open", { p_token: ctx.T(), p_code: ctx.batchSession }); }
-      catch (e) { ctx.toast(e.message); ctx.batchSession = null; ctx.batchData = null; ctx.store.del("batchSession"); }
+      if (!ctx.batchSession || ctx.mode !== "single") return;
+      const code = ctx.batchSession, seq = ++refreshSequence;
+      try {
+        const [data, progress] = await Promise.all([
+          ctx.rpc("batch_open", { p_token: ctx.T(), p_code: code }),
+          ctx.rpc("chain_batch_progress", { p_token: ctx.T(), p_code: code }).catch(() => null)
+        ]);
+        if (seq !== refreshSequence || ctx.batchSession !== code) return;
+        ctx.batchData = data; ctx.scanProgress = progress;
+      } catch (e) {
+        if (seq !== refreshSequence || ctx.batchSession !== code) return;
+        ctx.toast(e.message); return;
+      }
       ctx.renderBatchSession();
     };
 
   ctx.closeBatch = function closeBatch() {
-      ctx.batchSession = null; ctx.batchData = null; ctx.store.del("batchSession");
+      ctx.batchSession = null; ctx.batchData = null; ctx.scanProgress = null; ctx.store.del("batchSession");
       ctx.lastResult = null; ctx.renderLastResult(); ctx.renderBatchSession(); ctx.setHint();
     };
 
   ctx.SHOW_ROWS = 50;
 
-  ctx.pendOpen = true;
+  ctx.pendOpen = false;
+  ctx.scanProgress = null;
+  let refreshSequence = 0;
   ctx.pendQ = "";
 
   ctx.isAdmin = () => ctx.session && ctx.session.user.role === "admin";
@@ -31,7 +53,7 @@ export default function register(ctx) {
   ctx.prioBadge = (x) => (x.priority ? ` <span class="prio-badge">PRIORITY</span>` : "");
 
   ctx.pendRowsHtml = function pendRowsHtml(pend) {
-      const f = ctx.filterList(pend, ctx.pendQ), shown = f.slice(0, ctx.SHOW_ROWS);
+      const f = ctx.filterList(pend, ctx.pendQ), shown = f;
       return (shown.map((x) => `<div class="${x.priority ? "prio-row" : ""}">
           <div class="grow"><div>${ctx.esc(x.order_no)} <span class="ns-badge">NOT SCANNED</span>${ctx.prioBadge(x)}</div>
             <div class="muted">${x.awb && x.awb !== x.order_no ? "AWB …" + ctx.esc(String(x.awb).slice(-4)) + " · " : ""}${ctx.esc(x.details || "")} · ${ctx.esc(x.person || "")}</div></div>
@@ -47,49 +69,45 @@ export default function register(ctx) {
   ctx.renderBatchSession = function renderBatchSession() {
       const box = document.getElementById("batchBox"); if (!box || ctx.mode !== "single") return;
       const d = ctx.batchData;
-      if (!ctx.batchSession || !d) { box.innerHTML = ""; return; }
+      if (!ctx.batchSession || !d || String(d.code) !== String(ctx.batchSession)) { box.innerHTML = ""; return; }
       const pend = d.pending || [], recv = d.received || [], behind = d.behind || [];
-      const behindN = behind.reduce((a, x) => a + x.n, 0);
+      const counts = scanCounts(d, ctx.scanProgress, ctx.session.user);
+      const {total, done, available, personal, behindN} = counts;
+      const expanded = Array.from(box.querySelectorAll(".scan-extra"), el=>el.open);
+      const searchFocused = document.activeElement?.id === "pendQ";
+      const cursor = searchFocused ? document.activeElement.selectionStart : null;
       box.innerHTML = `
-        <div class="card" style="margin-top:12px;border:2px solid #2563EB">
-          <div class="row between"><div><div class="muted">Active scanning batch</div><h1>${ctx.esc(d.code)}</h1></div>
-            <button id="bsClose">Close scanning session</button></div>
-          <div class="muted" style="margin-top:4px"><b style="color:#111827">${d.total} order batch</b> created · ${ctx.esc(d.created_by || "")}${d.created_stage ? " (" + ctx.esc(d.created_stage) + ")" : ""} · ${ctx.esc(ctx.fmtTime(d.created_at))}</div>
-          <div class="grid3" style="margin-top:12px">
-            <div class="card stat" style="background:#ECFDF5"><b style="color:#047857">${recv.length + Number(d.ahead || 0)}</b><span>Stage reached (incl. ahead)</span></div>
-            <div class="card stat" style="background:#FEF2F2"><b style="color:#B91C1C">${pend.length}</b><span>Not scanned</span></div>
-            <div class="card stat" style="background:#F3F4F6"><b>${d.ahead}</b><span>Moved ahead</span></div>
+        <section class="scan-work card">
+          <div class="row between scan-work-head"><div><div class="muted">Active batch · ${ctx.esc(d.my_stage || ctx.session.user.stage_name || "")}</div><h2>${ctx.esc(d.code)}</h2></div><button id="bsClose">Close batch</button></div>
+          <div class="scan-counts">
+            <div><span>Actual orders</span><strong>${total}</strong><small>Entire batch</small></div>
+            <div><span>Received orders</span><strong>${available}</strong><small>Available to your stage</small></div>
+            <div><span>You scanned</span><strong>${personal === null ? "—" : personal}</strong><small>${personal === null ? "History unavailable" : "Your recorded scans"}</small></div>
           </div>
-          ${behindN ? `<details class="alert amber">
-              <summary><b>${behindN} labels waiting upstream</b> – not ready for your stage (view)</summary>
-              ${behind.map((x) => `<div style="margin-top:6px"><b>${ctx.esc(x.person || x.stage)}</b> (${ctx.esc(x.stage)}) holds ${x.n}:
-                <div class="muted">${(x.orders || []).slice(0, 100).map(ctx.esc).join(", ")}${x.n > 100 ? " … +" + (x.n - 100) + " more" : ""}</div></div>`).join("")}
-            </details>` : ""}
-          ${pend.length ? `
-            <details class="nsbox" id="nsbox" ${ctx.pendOpen ? "open" : ""}>
-              <summary><span class="ns-dot"></span>${pend.length} label NOT SCANNED <span class="muted">(${ctx.pendOpen ? "close" : "open"})</span></summary>
-              <p class="muted" style="margin:8px 0 6px">${ctx.esc(d.prev_stage || "Previous stage")} labels. Search by the <b>last 4 digits</b> to locate a label.</p>
-              <label for="pendQ" style="position:absolute;left:-9999px">Find label</label>
-              <input id="pendQ" inputmode="search" placeholder="Search order, AWB or model" value="${ctx.esc(ctx.pendQ)}" autocomplete="off">
-              <div class="list notscanned" id="pendList" style="margin-top:8px;max-height:380px;overflow:auto">${ctx.pendRowsHtml(pend)}</div>
-            </details>
-            <div style="height:10px"></div>
-            <p class="muted">Each order must be scanned individually.</p>`
-          : `<div class="result ok"><div class="t">${recv.length ? "No ready orders remaining" : "No labels ready for your stage yet"}</div></div>`}
-          ${recv.length ? `<details style="margin-top:10px"><summary class="muted">Currently recorded at my stage (${recv.length}) view</summary>
-              <div class="list" style="margin-top:6px;border:1px solid #F0F1F3;max-height:300px;overflow:auto">${recv.slice(0, 100).map((x) => `<div><span class="grow">${ctx.esc(x.order_no)}${ctx.prioBadge(x)}</span><span class="muted">${ctx.esc(x.person || "")}</span></div>`).join("")}
-              ${recv.length > 100 ? `<div class="muted">+ ${recv.length - 100} more</div>` : ""}</div></details>` : ""}
-          ${ctx.isAdmin() ? `<button id="bsManage" style="margin-top:10px;width:100%">Manage batch orders</button>` : ""}
-          <div style="margin-top:14px;font-weight:600">Batch remarks</div>
-          ${ctx.remarksHtml(d.remarks) || `<div class="muted">No remarks yet</div>`}
-          ${ctx.remarkForm(d.code, "Write a batch update…")}
-        </div>`;
+          <div class="scan-track" role="img" aria-label="${done} stage completed out of ${total}"><i style="width:${total ? Math.min(100,100*done/total) : 0}%"></i></div>
+          <div class="scan-track-label"><span>${done} stage completed (all staff / overrides)</span><span>${behindN} upstream</span></div>
+          <details class="nsbox" id="nsbox" ${ctx.pendOpen ? "open" : ""}>
+            <summary><span class="ns-dot"></span><strong>${pend.length} Not Scanned</strong><span class="muted">View order IDs ›</span></summary>
+            <p class="muted">Ready at your stage. Find the label and scan it individually.</p>
+            <label for="pendQ" class="muted">Find order</label><input id="pendQ" inputmode="search" placeholder="Order ID, AWB or model" value="${ctx.esc(ctx.pendQ)}" autocomplete="off">
+            <div class="list notscanned" id="pendList">${pend.length ? ctx.pendRowsHtml(pend) : '<div>No ready labels left to scan.</div>'}</div>
+          </details>
+          ${behindN ? `<details class="scan-extra"><summary>${behindN} waiting at previous stages</summary>${behind.map(x=>`<div><b>${ctx.esc(x.stage || "Previous stage")}</b> · ${ctx.esc(x.person || "Unassigned")} · ${x.n}<p class="muted">${(x.orders || []).map(ctx.esc).join(", ")}</p></div>`).join("")}</details>` : ""}
+          <details class="scan-extra"><summary>Batch details & remarks</summary>
+          <p class="muted">Received means scan-based availability, not confirmed physical handover. Stage completion includes all staff and overrides.</p>
+          <p class="muted">Created by ${ctx.esc(d.created_by || "")} · ${ctx.esc(ctx.fmtTime(d.created_at))}</p>
+          ${recv.length ? `<div class="list">${recv.map(x=>`<div><span class="grow">${ctx.esc(x.order_no)}${ctx.prioBadge(x)}</span><span class="muted">${ctx.esc(x.person || "")}</span></div>`).join("")}</div>` : ""}
+          ${ctx.isAdmin() ? `<button id="bsManage">Manage batch orders</button>` : ""}
+          ${ctx.remarksHtml(d.remarks) || `<div class="muted">No remarks yet</div>`}${ctx.remarkForm(d.code, "Write a batch update…")}</details>
+        </section>`;
+      box.querySelectorAll(".scan-extra").forEach((el,i)=>{el.open=!!expanded[i];});
+      if (searchFocused) { const input = document.getElementById("pendQ"); input?.focus(); if (cursor !== null) input?.setSelectionRange(cursor,cursor); }
       document.getElementById("bsClose").onclick = () => { ctx.pendQ = ""; ctx.closeBatch(); };
       ctx.bindAddButtons(box);
       const ns = document.getElementById("nsbox");
       if (ns) ns.addEventListener("toggle", () => {
         ctx.pendOpen = ns.open;
-        const hint = ns.querySelector("summary .muted"); if (hint) hint.textContent = "(" + (ctx.pendOpen ? "close" : "open") + ")";
+        const hint = ns.querySelector("summary .muted"); if (hint) hint.textContent = ns.open ? "Hide order IDs" : "View order IDs ›";
       });
       const pq = document.getElementById("pendQ");
       if (pq) pq.oninput = () => {
@@ -172,15 +190,16 @@ export default function register(ctx) {
               <div class="muted">${x.here ? "<b style='color:#B91C1C'>At your stage</b>" : "Incoming · " + ctx.esc(x.stage || "Not scanned") + (x.person ? " – " + ctx.esc(x.person) : "")}${x.priority_note ? " · " + ctx.esc(x.priority_note) : ""}</div>
             </div>`).join("")}
             ${pr.length > 10 ? `<div class="muted">+ ${pr.length - 10} more</div>` : ""}</div>` : "";
+        const historyOpen = box.querySelector(".scan-history")?.open;
         box.innerHTML = `
-          <div class="grid2" style="margin-top:14px">
+          <details class="scan-extra scan-history" ${historyOpen ? "open" : ""}><summary>Today’s activity & recent scans</summary><div class="grid2" style="margin-top:14px">
             <div class="card stat"><b>${s.taken_today}</b><span>Scanned today</span></div>
             <div class="card stat"><b style="color:#B45309">${s.with_me}</b><span>Last recorded with me</span></div>
           </div>
           <p><a href="#chain">View my pending orders and models</a></p><h2>Recent scans</h2>
           <div class="list">${(s.recent || []).map((x) => `<div><div class="grow"><b>${ctx.esc(x.order_no)}</b>
             <div class="muted">${ctx.esc(x.details || "")}${x.batch ? " · " + ctx.esc(x.batch) : ""}</div></div>
-            <span class="muted">${ctx.esc(ctx.fmtTime(x.created_at))}</span></div>`).join("") || `<div class="muted">No scans yet</div>`}</div>`;
+            <span class="muted">${ctx.esc(ctx.fmtTime(x.created_at))}</span></div>`).join("") || `<div class="muted">No scans yet</div>`}</div></details>`;
       } catch (e) { box.innerHTML = `<p class="muted">${ctx.esc(e.message)}</p>`; }
     };
 }
