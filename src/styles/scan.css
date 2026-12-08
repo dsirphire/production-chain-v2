@@ -1,0 +1,13 @@
+#reader { width: 100%; border-radius: 16px; overflow: hidden; background: #111827; min-height: 200px; }
+#reader video { border-radius: 16px; }
+.cam-off { height: 200px; display: flex; align-items: center; justify-content: center; }
+
+.result { border-radius: 14px; padding: 14px; margin-top: 12px; }
+.result.ok { background: var(--green-l); border: 1px solid #A7F3D0; }
+.result.warn { background: var(--amber-l); border: 1px solid #FDE68A; }
+.result.already { background: #F3F4F6; border: 1px solid #E5E7EB; }
+.result.err { background: var(--red-l); border: 1px solid #FECACA; }
+.result .t { font-weight: 700; font-size: 16px; }
+.flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.flags button { min-height: 38px; font-size: 13px; }
+

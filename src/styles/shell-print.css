@@ -1,0 +1,20 @@
+#nav { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line);
+  display: flex; padding-bottom: env(safe-area-inset-bottom); z-index: 5; }
+#nav a { flex: 1; text-align: center; padding: 10px 0 12px; color: var(--muted); text-decoration: none; font-size: 12px; }
+#nav a.on { color: var(--blue); font-weight: 600; }
+#nav svg { display: block; margin: 0 auto 2px; }
+
+#toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: #111827; color: #fff;
+  padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 20; max-width: 90%; }
+#modal { position: fixed; inset: 0; background: rgba(17,24,39,.5); z-index: 15; display: flex; align-items: flex-end; justify-content: center; }
+#modal[hidden] { display: none; }
+#modal .sheet { background: #fff; width: 100%; max-width: 560px; border-radius: 18px 18px 0 0; padding: 18px; max-height: 90vh; overflow: auto; }
+
+.slip { text-align: center; padding: 12px; border: 1px dashed #9CA3AF; border-radius: 10px; }
+.slip svg { max-width: 100%; }
+#print-area { display: none; }
+@media print {
+  body > *:not(#print-area) { display: none !important; }
+  #print-area { display: block !important; text-align: center; }
+  #print-area svg { width: 90%; }
+}

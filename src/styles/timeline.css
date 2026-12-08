@@ -1,0 +1,10 @@
+.timeline > div { display: flex; gap: 12px; }
+.timeline .dot { width: 14px; height: 14px; border-radius: 7px; background: #059669; margin-top: 3px; flex: none; }
+.timeline .dot.now { background: #DB2777; box-shadow: 0 0 0 4px #FCE7F3; }
+.timeline .bar { width: 2px; background: #A7F3D0; margin: 2px auto 0; height: calc(100% - 18px); }
+.timeline .item { padding-bottom: 14px; }
+
+.alert { border-radius: 14px; padding: 12px 14px; margin-top: 8px; }
+.alert.red { background: var(--red-l); border: 1px solid #FECACA; color: #7F1D1D; }
+.alert.amber { background: var(--amber-l); border: 1px solid #FDE68A; color: #78350F; }
+
